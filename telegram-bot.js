@@ -4081,14 +4081,18 @@ bot.on('text', async (ctx) => {
     if (handled) return;
   }
   
-  // ── Script editing ────────────────────────────────────────────────
-  if (userData.editingScript) {
-    const jobId = userData.editingScript;
+  // ─── Script editing ───────────────────────────────────────────────
+if (userData.editingScript) {
+  return bufferEditPart(ctx, ctx.chat.id, message, async (fullScript, s) => {
+    const jobId = s.editingScript;
     try {
-      const response = await axios.post(`${WORKER_BASE_URL}/update-script`, { jobId, script: message });
+      const response = await postWithRetry(`${WORKER_BASE_URL}/update-script`, {
+        jobId,
+        script: fullScript
+      });
       if (response.data.success) {
-        delete userData.editingScript;
-        userStates.set(ctx.chat.id, userData);
+        delete s.editingScript;            // clear the flag only on success
+        userStates.set(ctx.chat.id, s);
         await wakeWorker(jobId, 'script_updated');
         return ctx.reply('✅ Script updated! Processing...');
       }
@@ -4096,7 +4100,8 @@ bot.on('text', async (ctx) => {
     } catch (error) {
       return ctx.reply('❌ Failed to update script. Please try again.');
     }
-  }
+  });
+}
 
   // ── Cancel button ─────────────────────────────────────────────────
 if (message === '❌ Cancel') {
@@ -4436,15 +4441,16 @@ if (
       setScriptTimeout(ctx, ctx.chat.id);
       await ctx.reply('📝 *Script received!*', { parse_mode: 'Markdown' });
       return;
-    } else if (userData.mode === 'prompt') {
+     } else if (userData.mode === 'prompt') {
   return bufferEditPart(ctx, ctx.chat.id, message, async (fullPrompt, s) => {
     s.inputText = fullPrompt;
     userStates.set(ctx.chat.id, s);
-      return ctx.reply(
-        'How long should the video be?',
-        Markup.keyboard([['1', '2', '3'], ['4', '5']]).oneTime().resize()
-      );
-    }
+    return ctx.reply(
+      'How long should the video be?',
+      Markup.keyboard([['1', '2', '3'], ['4', '5']]).oneTime().resize()
+    );
+  });
+}
   }
 
   // ── Duration ──────────────────────────────────────────────────────
