@@ -293,6 +293,27 @@ bot.action('noop', async (ctx) => {
 // 🛠️ HELPERS
 // ============================================
 
+const editTimeouts = new Map();
+
+function bufferEditPart(ctx, chatId, text, onDone) {
+  const st = userStates.get(chatId) || {};
+  st.editBuffer = st.editBuffer || [];
+  st.editBuffer.push(text);
+  userStates.set(chatId, st);
+
+  clearTimeout(editTimeouts.get(chatId));
+  editTimeouts.set(chatId, setTimeout(async () => {
+    editTimeouts.delete(chatId);
+    const s = userStates.get(chatId);
+    if (!s?.editBuffer?.length) return;
+    const full = s.editBuffer.join('\n\n');   // same join as processBufferedScript
+    delete s.editBuffer;
+    userStates.set(chatId, s);
+    try { await onDone(full, s); }
+    catch (e) { console.error('edit buffer error:', e.message); }
+  }, SCRIPT_BUFFER_TIMEOUT));                 // same delay as script-to-video
+}
+
 async function notifySegmentClipRequest({
   id, user_id, segmentIndex, totalSegments,
   segmentText, filledDuration, targetDuration,
@@ -4416,8 +4437,9 @@ if (
       await ctx.reply('📝 *Script received!*', { parse_mode: 'Markdown' });
       return;
     } else if (userData.mode === 'prompt') {
-      userData.inputText = message;
-      userStates.set(ctx.chat.id, userData);
+  return bufferEditPart(ctx, ctx.chat.id, message, async (fullPrompt, s) => {
+    s.inputText = fullPrompt;
+    userStates.set(ctx.chat.id, s);
       return ctx.reply(
         'How long should the video be?',
         Markup.keyboard([['1', '2', '3'], ['4', '5']]).oneTime().resize()
