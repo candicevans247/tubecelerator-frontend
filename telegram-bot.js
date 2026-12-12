@@ -351,17 +351,13 @@ const remaining  = remainingDuration.toFixed(2);
         parse_mode: 'Markdown',
         reply_markup: {
           inline_keyboard: [[
-            {
-              text:          '🎬 Upload Video Clip',
-              callback_data: `upload_clip_video_${id}_${segmentIndex}`
-            },
-            {
-              text:          '🖼️ Upload Image',
-              callback_data: `upload_clip_image_${id}_${segmentIndex}`
-            }
-          ],[
-              { text: '🔗 Submit Link', callback_data: `upload_link_clip_${id}_${segmentIndex}` }
-            ]]
+  { text: '🎬 Upload Video Clip', callback_data: `upload_clip_video_${id}_${segmentIndex}` },
+  { text: '🖼️ Upload Image',      callback_data: `upload_clip_image_${id}_${segmentIndex}` }
+],[
+  { text: '🔗 Submit Link', callback_data: `upload_link_clip_${id}_${segmentIndex}` }
+],[
+  { text: '🖼 Multiple images', callback_data: `multi_images_${id}_${segmentIndex}` }
+]]
         }
       }
     );
@@ -445,6 +441,14 @@ function isSupportMessage(message) {
 const WORKER_BASE_URL  = process.env.WORKER_BASE_URL  || 'https://your-worker.railway.app';
 const BACKEND_BASE_URL = process.env.BACKEND_BASE_URL || 'https://your-backend.railway.app';
 
+const multiImage = require('./multi-image-upload');
+multiImage.init({
+  userStates,
+  getTelegramFileUrl,
+  uploadFile,
+  workerUrl: WORKER_BASE_URL,
+  Markup,
+});
 // ─── Template map ─────────────────────────────────────────────────────────────
 // Maps Telegram button labels to template registry keys.
 // To add a new template: add one entry here + registry.js + backend validContentFlows
@@ -848,7 +852,22 @@ if (targetDuration !== undefined) {
       `🖼️ This image fills: *${fill.toFixed(1)}s*`;
   }
 }
-
+const reviewKeyboard = [
+  [
+    { text: '✅ Approve', callback_data: `approve_segment_${id}_${segmentIndex}` },
+    { text: '🔄 Refetch', callback_data: `refetch_segment_${id}_${segmentIndex}` }
+  ],
+  [
+    { text: '📸 Upload Image', callback_data: `upload_segment_${id}_${segmentIndex}` },
+    { text: '🔗 Submit Link',  callback_data: `upload_link_segment_${id}_${segmentIndex}` },
+    { text: '🎬 Upload Video', callback_data: `upload_video_${id}_${segmentIndex}` }
+  ]
+];
+if (!isReserved) {
+  reviewKeyboard.push([
+    { text: '🖼 Multiple images', callback_data: `multi_images_${id}_${segmentIndex}` }
+  ]);
+}
     await bot.telegram.sendPhoto(
       user_id,
       { source: imageBuffer, filename: `segment_${segmentIndex + 1}.jpg` },
@@ -860,19 +879,7 @@ if (targetDuration !== undefined) {
           durationLine +
           `\n\n❓ Is this image relevant to this part of your script?`,
         parse_mode: 'Markdown',
-        reply_markup: {
-          inline_keyboard: [
-            [
-              { text: '✅ Approve',  callback_data: `approve_segment_${id}_${segmentIndex}` },
-              { text: '🔄 Refetch', callback_data: `refetch_segment_${id}_${segmentIndex}` }
-            ],
-            [
-              { text: '📸 Upload Image', callback_data: `upload_segment_${id}_${segmentIndex}` },
-              { text: '🔗 Submit Link', callback_data: `upload_link_segment_${id}_${segmentIndex}` },
-              { text: '🎬 Upload Video', callback_data: `upload_video_${id}_${segmentIndex}`   }
-            ]
-          ]
-        }
+        reply_markup: { inline_keyboard: reviewKeyboard }
       }
     );
   } catch (error) {
@@ -2733,11 +2740,13 @@ async function sendClipFillResult(ctx, jobId, segmentIndex, data) {
     {
       parse_mode: 'Markdown',
       reply_markup: { inline_keyboard: [[
-        { text: '🎬 Upload Video Clip', callback_data: `upload_clip_video_${jobId}_${segmentIndex}` },
-        { text: '🖼️ Upload Image',       callback_data: `upload_clip_image_${jobId}_${segmentIndex}` }
-      ],[
-          { text: '🔗 Submit Link', callback_data: `upload_link_clip_${jobId}_${segmentIndex}` }
-        ]] }
+  { text: '🎬 Upload Video Clip', callback_data: `upload_clip_video_${jobId}_${segmentIndex}` },
+  { text: '🖼️ Upload Image',       callback_data: `upload_clip_image_${jobId}_${segmentIndex}` }
+],[
+  { text: '🔗 Submit Link', callback_data: `upload_link_clip_${jobId}_${segmentIndex}` }
+],[
+  { text: '🖼 Multiple images', callback_data: `multi_images_${jobId}_${segmentIndex}` }
+]] }
     }
   );
 }
@@ -2752,6 +2761,8 @@ bot.on('callback_query', async (ctx) => {
   console.log('Callback:', callbackData, '| User:', ctx.from.id);
 
   try {
+    if (await multiImage.handleCallback(ctx, callbackData)) return;
+    
     if (callbackData.startsWith('link_use_')) {
   const [, , jobId, segmentIndex] = callbackData.split('_');
   const userData = userStates.get(ctx.chat.id) || {};
@@ -2982,9 +2993,11 @@ if (callbackData.startsWith('add_more_clips_')) {
             text:          '🖼️ Upload Image',
             callback_data: `upload_clip_image_${jobId}_${segmentIndex}`
           }
-        ],[
-            { text: '🔗 Submit Link', callback_data: `upload_link_clip_${jobId}_${segmentIndex}` }
-          ]]
+       ],[
+  { text: '🔗 Submit Link', callback_data: `upload_link_clip_${jobId}_${segmentIndex}` }
+],[
+  { text: '🖼 Multiple images', callback_data: `multi_images_${jobId}_${segmentIndex}` }
+]]
       }
     }
   );
@@ -3891,6 +3904,9 @@ bot.on('photo', async (ctx) => {
     }
   }
 
+   // ── Multi-image collection ────────────────────────────────────────
+  if (await multiImage.handlePhoto(ctx)) return;
+  
   // ── Manual clip-filling mode — image clip upload ──────────────────
 if (userData.uploadingClipImage) {
   const { jobId, segmentIndex } = userData.uploadingClipImage;
@@ -4061,6 +4077,11 @@ console.log(`📥 Downloading file from: ${fileUrl}`); // ← add this
   }
 
   ctx.reply('📷 Not expecting any uploads right now.\n\nUse /start to create a video.');
+});
+
+bot.on('document', async (ctx, next) => {
+  if (await multiImage.handleDocument(ctx)) return;
+  return next();
 });
 
 bot.on('text', async (ctx) => {
