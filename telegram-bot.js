@@ -2460,20 +2460,32 @@ bot.command('resetsegment', async (ctx) => {
         `Job ${jobId} has ${segments.length} segment(s) (0 to ${segments.length - 1}).`
       );
     }
-
+// ── NEW GUARD ─────────────────────────────────────────────────────
+    const targets = resetAll ? segments : [segments[segmentIndex]];
+    if (targets.some(s => !s.duration || s.duration <= 0)) {
+      return ctx.reply(
+        '❌ A segment has no duration. Reset would break clip filling. Fix the duration first.'
+      );
+    }
     // ── Reset function — strips all media data from a segment ────────
     // Keeps: text, query, imageQuery, duration (placeholder)
     // Removes: imageUrl, videoUrl, audioUrl, approved,
     //          videoApproved, source, thumbnailUrl
     function resetSegmentMedia(seg) {
-      return {
-        text:       seg.text       || '',
-        query:      seg.query      || seg.imageQuery || '',
-        imageQuery: seg.imageQuery || seg.query      || '',
-        duration:   0,
-        // intentionally omitting all media fields
-      };
-    }
+  const {
+    imageUrl, videoUrl, thumbnailUrl, approved, videoApproved, source,
+    imageCandidates,
+    clips, clipsDurationFilled, clipsComplete, multiImage,
+    ...keep                       // text, query, duration, audioUrl, etc.
+  } = seg;
+  return {
+    ...keep,
+    clips: [],
+    clipsDurationFilled: 0,
+    clipsTargetDuration: seg.duration,
+    clipsComplete: false,
+  };
+}
 
     let updatedSegments;
     let resetCount = 0;
